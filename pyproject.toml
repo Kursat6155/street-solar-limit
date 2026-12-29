@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "street-solar-limit"
+version = "0.1.0"
+description = "How many rooftop solar systems can one low-voltage street take?"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+  {name = "Kürşat Deniz", url = "https://kursatdeniz.me"}
+]
+dependencies = [
+  "numpy>=1.23"
+]
+
+[project.optional-dependencies]
+study = [
+  "scipy>=1.10",
+  "matplotlib>=3.7"
+]
+dev = [
+  "pytest>=7",
+  "ruff>=0.1"
+]
+
+[project.urls]
+Homepage = "https://github.com/Kursat6155/street-solar-limit"
+Repository = "https://github.com/Kursat6155/street-solar-limit"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+streetsolar = ["data/*.json", "data/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

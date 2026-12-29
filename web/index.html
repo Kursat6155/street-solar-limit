@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How many solar roofs can one street take?</title>
+<meta name="description" content="Tap houses on one street to add solar roofs and keep every home at or below 253 volts.">
+<link rel="canonical" href="https://kursat6155.github.io/street-solar-limit/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="How many solar roofs can one street take?">
+<meta property="og:description" content="Tap a house to add solar panels. Keep every home at or below 253 volts. Find the best possible 51.">
+<meta property="og:url" content="https://kursat6155.github.io/street-solar-limit/">
+<meta property="og:image" content="https://kursat6155.github.io/street-solar-limit/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f3f5f4">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,3 28,12 28,28 4,28 4,12' fill='%230072B2' stroke='%2314213a' stroke-width='2'/><rect x='12' y='9' width='8' height='5' fill='%23fff8dc' stroke='%2314213a' stroke-width='1.5'/></svg>">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="js/app.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>How many solar roofs can one street take?</h1>
+    <p class="lead">Tap a house to add solar panels. Keep every home at or below 253 volts.</p>
+  </header>
+
+  <p id="load-error" class="error" role="alert" hidden></p>
+
+  <section class="overview" aria-label="Live street numbers">
+    <div class="stats">
+      <div class="stat"><span class="stat-label">Roofs installed</span><strong id="stat-roofs">0</strong></div>
+      <div class="stat"><span class="stat-label">Highest voltage</span><strong><span id="stat-highest">–</span> <small>V</small></strong></div>
+      <div class="stat"><span class="stat-label">Homes over 253 V</span><strong id="stat-over">0</strong></div>
+      <div class="stat stat-phases"><span class="stat-label">Roofs per phase</span><strong>A <b id="phase-a">0</b> · B <b id="phase-b">0</b> · C <b id="phase-c">0</b></strong></div>
+    </div>
+    <div class="gauge-wrap">
+      <div class="gauge-scale" aria-hidden="true">
+        <span class="gauge-left">230 V</span>
+        <span class="gauge-limit-label" title="Voltage limit">253 V</span>
+        <span class="gauge-right">258 V</span>
+      </div>
+      <div class="gauge" id="voltage-gauge" role="meter" aria-valuemin="230" aria-valuemax="258" aria-valuenow="240" aria-label="Highest home voltage">
+        <div class="gauge-limit-line"></div>
+        <div class="gauge-marker" id="gauge-marker"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="map-section" aria-labelledby="map-title">
+    <div class="map-bar">
+      <h2 id="map-title" class="sr-only">Street map</h2>
+      <div class="legend" aria-label="Map legend">
+        <span><i class="legend-house phase-a">A</i> Phase A</span>
+        <span><i class="legend-house phase-b">B</i> Phase B</span>
+        <span><i class="legend-house phase-c">C</i> Phase C</span>
+        <span><i class="legend-solar"></i> Solar roof</span>
+        <span><i class="legend-ring"></i> Over 253 V</span>
+      </div>
+      <button id="zoom-toggle" type="button" class="small" aria-label="Zoom in on the street">Zoom in</button>
+    </div>
+    <div class="map-card">
+      <svg id="map" role="group" aria-label="Map of 55 houses on one street, with cables and a transformer at the busbar."></svg>
+    </div>
+    <p id="house-info" class="house-info" aria-live="polite">Tap a house to see its details.</p>
+  </section>
+
+  <section class="play" aria-labelledby="challenge-title">
+    <h2 id="challenge-title" class="sr-only">Challenge and controls</h2>
+    <p id="challenge-line" class="challenge">Fit as many roofs as you can. The best possible is 51.</p>
+    <p id="best-count" class="best-count">Your own best: 0. Only streets you build from empty count.</p>
+    <p id="challenge-result" class="challenge-result" aria-live="polite">No roofs yet; every home is within the limit.</p>
+    <p id="settings-warning" class="warning" hidden>These settings are not the default, so the 51-roof maximum and the typical 36 do not apply.</p>
+    <div class="buttons">
+      <button id="preset-worst" type="button">Worst 7</button>
+      <button id="preset-best" type="button">Best 51</button>
+      <button id="random-join" type="button">Neighbours join in random order</button>
+      <button id="stop-random" type="button" hidden>Stop</button>
+      <button id="undo" type="button" disabled>Undo</button>
+      <button id="clear" type="button" disabled>Clear</button>
+    </div>
+    <p id="random-result" class="result" role="status"></p>
+  </section>
+
+  <section class="panel what-if" aria-labelledby="what-if-title">
+    <h2 id="what-if-title">What if</h2>
+    <div class="control-row">
+      <label for="busbar">Starting voltage at the transformer: <output id="busbar-value" for="busbar">240.2 V</output></label>
+      <input type="range" id="busbar" min="235" max="250" step="0.1" value="240.2" aria-describedby="busbar-hint">
+      <p id="busbar-hint" class="hint">Default 240.2 V shown; the calculation uses 240.18 V at that default. The source is fixed at this voltage.</p>
+    </div>
+    <div class="control-row">
+      <label class="check"><input type="checkbox" id="three-phase"> Three-phase inverters</label>
+      <p class="hint">Each roof splits its power equally over all three phases; the home's own load stays on its phase.</p>
+    </div>
+    <div class="control-row wrap">
+      <fieldset class="switch">
+        <legend>Roof size</legend>
+        <label><input type="radio" name="roof-power" value="2500"><span>2.5 kW</span></label>
+        <label><input type="radio" name="roof-power" value="3680" checked><span>3.68 kW</span></label>
+        <label><input type="radio" name="roof-power" value="5000"><span>5 kW</span></label>
+      </fieldset>
+      <fieldset class="switch">
+        <legend>Daytime use per home</legend>
+        <label><input type="radio" name="day-load" value="0"><span>0 kW</span></label>
+        <label><input type="radio" name="day-load" value="300" checked><span>0.3 kW</span></label>
+        <label><input type="radio" name="day-load" value="600"><span>0.6 kW</span></label>
+      </fieldset>
+    </div>
+    <div class="control-row">
+      <button id="reset-what-if" type="button">Reset</button>
+    </div>
+  </section>
+
+  <section class="why" aria-labelledby="why-title">
+    <h2 id="why-title">Why does this happen?</h2>
+    <p>Power pushed into a cable raises the voltage at the end of it. Each house hangs on one of three phases. Too many roofs on one phase add their rises together. Roofs on the other phases pull the voltage down a little through the shared neutral. That is why 7 roofs on phase B are worse than 51 spread out across the street. Three-phase inverters spread each roof's power over all three phases by themselves.</p>
+  </section>
+</main>
+
+<footer>
+  <p>A teaching model of one published test street, one sunny moment, fixed voltage at the transformer; cable heating is not checked. Not a connection assessment.</p>
+  <p>Data: IEEE PES European Low Voltage Test Feeder via pandapower, BSD-3-Clause.</p>
+  <p class="links">
+    <a href="https://github.com/Kursat6155/street-solar-limit">Source code and Python model</a>
+    <a href="https://github.com/Kursat6155/street-solar-limit/blob/main/docs/METHOD.md">Method (METHOD.md)</a>
+    <a href="https://eigenarium.com/en/">More simulations: Eigenarium</a>
+  </p>
+</footer>
+</body>
+</html>
