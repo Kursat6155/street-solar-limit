@@ -8,6 +8,7 @@ import {
   solveVoltages,
   summarizeVoltages,
 } from './model.mjs';
+import { computeDay, HALF_HOURS_PER_DAY, TRIMMED_THRESHOLD_W } from './day.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LIMIT = 253;
@@ -17,9 +18,18 @@ const DEFAULT_ROOF_POWER = 3680;
 const DEFAULT_LOAD = 300;
 const ZOOM_FACTOR = 2.25;
 const BEST_KEY = 'street-solar-limit-best';
+const DAY_START_HOUR = 26;
+const PLAY_STEP_MS = 250;
+const DAY_OVER_THRESHOLD_V = 1e-4;
 
 const els = {
   loadError: document.getElementById('load-error'),
+  viewLimit: document.getElementById('view-limit'),
+  viewDay: document.getElementById('view-day'),
+  dayLoadStatus: document.getElementById('day-load-status'),
+  dayLoadError: document.getElementById('day-load-error'),
+  dayLoadErrorText: document.getElementById('day-load-error-text'),
+  dayRetry: document.getElementById('day-retry'),
   statRoofs: document.getElementById('stat-roofs'),
   statHighest: document.getElementById('stat-highest'),
   statOver: document.getElementById('stat-over'),
@@ -31,6 +41,7 @@ const els = {
   map: document.getElementById('map'),
   zoomToggle: document.getElementById('zoom-toggle'),
   houseInfo: document.getElementById('house-info'),
+  challengeSection: document.getElementById('challenge-section'),
   challengeLine: document.getElementById('challenge-line'),
   bestCount: document.getElementById('best-count'),
   challengeResult: document.getElementById('challenge-result'),
@@ -42,13 +53,38 @@ const els = {
   undo: document.getElementById('undo'),
   clear: document.getElementById('clear'),
   randomResult: document.getElementById('random-result'),
+  whatIfPanel: document.getElementById('what-if-panel'),
   busbar: document.getElementById('busbar'),
   busbarValue: document.getElementById('busbar-value'),
   threePhase: document.getElementById('three-phase'),
   resetWhatIf: document.getElementById('reset-what-if'),
+  limitWhy: document.getElementById('limit-why'),
+  dayControls: document.getElementById('day-controls'),
+  dayRuleButtons: [...document.querySelectorAll('.rule-btn')],
+  dayButtons: [...document.querySelectorAll('.day-btn')],
+  dayDate: document.getElementById('day-date'),
+  dayVoltage: document.getElementById('day-voltage'),
+  dayVoltageValue: document.getElementById('day-voltage-value'),
+  dayTime: document.getElementById('day-time'),
+  dayTimeValue: document.getElementById('day-time-value'),
+  dayPlay: document.getElementById('day-play'),
+  dayCalcStatus: document.getElementById('day-calc-status'),
+  dayResults: document.getElementById('day-results'),
+  dayChart: document.getElementById('day-chart'),
+  dayChartDesc: document.getElementById('day-chart-desc'),
+  dayBars: document.getElementById('day-bars'),
+  dayBarsCaption: document.getElementById('day-bars-caption'),
+  dayLost: document.getElementById('day-lost'),
+  dayWorst: document.getElementById('day-worst'),
+  dayTrimLabel: document.getElementById('day-trim-label'),
+  dayTrimHours: document.getElementById('day-trim-hours'),
+  dayLowest: document.getElementById('day-lowest'),
+  dayYearLine: document.getElementById('day-year-line'),
 };
 
 const state = {
+  view: 'limit',
+  desiredView: 'limit',
   street: null,
   network: null,
   homes: [],
@@ -61,6 +97,27 @@ const state = {
   history: [],
   selected: null,
   bestValid: loadBest(),
+  day: {
+    data: null,
+    loading: false,
+    failed: false,
+    loadAttempt: 0,
+    attempt: 0,
+    rule: 'local',
+    dayIndex: 0,
+    voltage: 245,
+    timeIndex: DAY_START_HOUR,
+    result: null,
+    resultKey: '',
+    computeToken: 0,
+    cache: new Map(),
+    playing: false,
+    playTimer: 0,
+    reducedMotion: false,
+    barOrder: [],
+    barsBuilt: false,
+    chart: null,
+  },
   settings: {
     slider: DEFAULT_SLIDER,
     roofPowerW: DEFAULT_ROOF_POWER,
@@ -83,7 +140,7 @@ const state = {
   },
   positions: [],
   transformerScreen: { x: 0, y: 0 },
-  elements: { cablesGroup: null, transformerGroup: null, houses: [], labelsLayer: null },
+  elements: { cablesGroup: null, transformerGroup: null, houses: [], trimFills: [], labelsLayer: null },
   animation: null,
   randomRuns: 0,
 };
@@ -254,6 +311,7 @@ function buildMapDOM() {
   const housesLayer = document.createElementNS(SVG_NS, 'g');
   housesLayer.setAttribute('class', 'houses-layer');
   const houses = [];
+  const trimFills = [];
   state.homes.forEach((home, index) => {
     const group = document.createElementNS(SVG_NS, 'g');
     group.setAttribute('class', `house phase-${home.phase.toLowerCase()}`);
@@ -273,6 +331,11 @@ function buildMapDOM() {
       '<circle cx="10" cy="-10" r="6"></circle>' +
       '<text x="10" y="-6.4" text-anchor="middle">!</text>' +
       '</g>' +
+      '<g class="trim-indicator" aria-hidden="true">' +
+      '<text class="trim-arrow" x="-12" y="-5" text-anchor="middle">↓</text>' +
+      '<rect class="trim-level-track" x="9.5" y="-3" width="4.5" height="10" rx="1"></rect>' +
+      '<rect class="trim-level-fill" x="10" y="7" width="3.5" height="0" rx="0.6"></rect>' +
+      '</g>' +
       '<circle class="focus-ring" r="14"></circle>';
     group.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
@@ -282,6 +345,7 @@ function buildMapDOM() {
     });
     housesLayer.appendChild(group);
     houses.push(group);
+    trimFills.push(group.querySelector('.trim-level-fill'));
   });
   els.map.appendChild(housesLayer);
 
@@ -290,7 +354,7 @@ function buildMapDOM() {
   labelsLayer.setAttribute('aria-hidden', 'true');
   els.map.appendChild(labelsLayer);
 
-  state.elements = { cablesGroup, transformerGroup, houses, labelsLayer };
+  state.elements = { cablesGroup, transformerGroup, houses, trimFills, labelsLayer };
 }
 
 function clampView() {
@@ -478,14 +542,16 @@ function renderLabels() {
         classes: 'label-highest',
       });
     }
-    for (const index of state.summary.overLimit) {
-      if (index === highest) continue;
-      items.push({
-        kind: 'home',
-        index,
-        text: `${formatVoltage(state.voltages[index])} V`,
-        classes: 'label-over',
-      });
+    if (state.view !== 'day') {
+      for (const index of state.summary.overLimit) {
+        if (index === highest) continue;
+        items.push({
+          kind: 'home',
+          index,
+          text: `${formatVoltage(state.voltages[index])} V`,
+          classes: 'label-over',
+        });
+      }
     }
   }
 
@@ -592,6 +658,9 @@ function layoutMap() {
     map.ty = map.baseTy;
   }
   applyView();
+  if (state.view === 'day' && state.day.result) {
+    renderDayChart(state.day.result);
+  }
 }
 
 function setZoom(zoomed) {
@@ -621,11 +690,18 @@ function setZoom(zoomed) {
 function updateStats() {
   if (!state.summary) return;
   const summary = state.summary;
+  const isDay = state.view === 'day';
   const phaseCounts = { A: 0, B: 0, C: 0 };
-  for (let i = 0; i < state.roofs.length; i += 1) {
-    if (state.roofs[i]) phaseCounts[state.homes[i].phase] += 1;
+  if (isDay) {
+    for (let i = 0; i < state.homes.length; i += 1) {
+      phaseCounts[state.homes[i].phase] += 1;
+    }
+  } else {
+    for (let i = 0; i < state.roofs.length; i += 1) {
+      if (state.roofs[i]) phaseCounts[state.homes[i].phase] += 1;
+    }
   }
-  els.statRoofs.textContent = String(roofCount());
+  els.statRoofs.textContent = String(isDay ? state.homes.length : roofCount());
   els.statHighest.textContent = formatVoltage(summary.maxVoltage);
   els.statHighest.classList.toggle('over', summary.overLimit.length > 0);
   els.statOver.textContent = String(summary.overLimit.length);
@@ -645,12 +721,30 @@ function updateStats() {
     'aria-valuetext',
     `${formatVoltage(summary.maxVoltage)} volts${over ? ', over the 253 volt limit' : ''}`,
   );
-  els.map.setAttribute(
-    'aria-label',
-    `Street map of 55 houses on phases A, B and C, with cables and a transformer at the busbar. ` +
-      `${roofCount()} roofs installed, highest voltage ${formatVoltage(summary.maxVoltage)} volts, ` +
-      `${summary.overLimit.length} homes over the 253 volt limit.`,
-  );
+  if (isDay) {
+    let trimmedNow = 0;
+    const result = state.day.result;
+    if (result) {
+      const available = Number(state.day.data.days[state.day.dayIndex].roof_w[state.day.timeIndex]);
+      const row = result.power[state.day.timeIndex];
+      for (let i = 0; i < row.length; i += 1) {
+        if (available - row[i] > TRIMMED_THRESHOLD_W) trimmedNow += 1;
+      }
+    }
+    els.map.setAttribute(
+      'aria-label',
+      `Street map of 55 houses on phases A, B and C at ${formatTime(state.day.timeIndex)}. ` +
+        `All 55 homes have solar roofs, highest voltage ${formatVoltage(summary.maxVoltage)} volts, ` +
+        `${summary.overLimit.length} homes over the 253 volt limit, ${trimmedNow} homes trimmed now.`,
+    );
+  } else {
+    els.map.setAttribute(
+      'aria-label',
+      `Street map of 55 houses on phases A, B and C, with cables and a transformer at the busbar. ` +
+        `${roofCount()} roofs installed, highest voltage ${formatVoltage(summary.maxVoltage)} volts, ` +
+        `${summary.overLimit.length} homes over the 253 volt limit.`,
+    );
+  }
 }
 
 function updateHouseStates() {
@@ -666,6 +760,7 @@ function updateHouseStates() {
     group.classList.toggle('solar', solar);
     group.classList.toggle('over', over);
     group.classList.toggle('selected', selected);
+    group.classList.remove('trimmed');
     group.setAttribute('aria-pressed', solar ? 'true' : 'false');
     group.setAttribute(
       'aria-label',
@@ -679,6 +774,26 @@ function updateHouseStates() {
 function updateHouseInfo() {
   if (state.selected === null || !state.summary) {
     els.houseInfo.textContent = 'Tap a house to see its details.';
+    return;
+  }
+  if (state.view === 'day') {
+    const result = state.day.result;
+    if (!result) {
+      els.houseInfo.textContent = 'Tap a house to see its details.';
+      return;
+    }
+    const index = state.selected;
+    const hour = state.day.timeIndex;
+    const house = state.homes[index];
+    const available = Number(state.day.data.days[state.day.dayIndex].roof_w[hour]);
+    const power = result.power[hour][index];
+    const voltage = result.voltages[hour][index];
+    const share = available > 0 ? Math.max(0, Math.min(1, power / available)) : 1;
+    const trimmed = available - power > TRIMMED_THRESHOLD_W;
+    els.houseInfo.textContent =
+      `House ${house.number}, phase ${house.phase} at ${formatTime(hour)}: ` +
+      `${formatVoltage(voltage)} V, ${Math.round(share * 100)} % of its solar power` +
+      `${trimmed ? ' (trimmed)' : ''}.`;
     return;
   }
   const index = state.selected;
@@ -752,6 +867,12 @@ function stopAnimation(mode) {
 }
 
 function toggleHouse(index) {
+  if (state.view === 'day') {
+    state.selected = state.selected === index ? null : index;
+    if (state.day.result) renderDayTime();
+    updateHouseInfo();
+    return;
+  }
   stopAnimation(null);
   pushHistory();
   state.roofs[index] = state.roofs[index] ? 0 : 1;
@@ -1059,6 +1180,672 @@ function bindControls() {
   bindMapPointer();
 }
 
+function formatTime(index) {
+  const totalMinutes = index * 30;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${minutes === 0 ? '00' : '30'}`;
+}
+
+function formatYearVoltage(value) {
+  if (Math.abs(value - Math.round(value)) < 1e-9) return String(Math.round(value));
+  return String(value);
+}
+
+function formatYearLoss(value) {
+  return value.toFixed(1);
+}
+
+function dayCurrentDay() {
+  if (!state.day.data || !state.day.data.days) return null;
+  return state.day.data.days[state.day.dayIndex] || null;
+}
+
+function dayResultKey() {
+  return `${state.day.dayIndex}|${state.day.rule}|${state.day.voltage}`;
+}
+
+function formatDate(iso) {
+  return new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+function updateDayControlsUI() {
+  const day = dayCurrentDay();
+  const dayId = day ? day.id : ['sunniest', 'ordinary', 'hardest', 'dark'][state.day.dayIndex];
+  for (const button of els.dayRuleButtons) {
+    button.setAttribute('aria-pressed', button.dataset.rule === state.day.rule ? 'true' : 'false');
+  }
+  for (const button of els.dayButtons) {
+    button.setAttribute('aria-pressed', button.dataset.day === dayId ? 'true' : 'false');
+  }
+  els.dayVoltage.value = String(state.day.voltage);
+  els.dayVoltageValue.textContent = `${state.day.voltage.toFixed(1)} V`;
+  els.dayTime.value = String(state.day.timeIndex);
+  els.dayTimeValue.textContent = formatTime(state.day.timeIndex);
+  els.dayDate.textContent = day ? formatDate(day.date) : '';
+  els.dayPlay.textContent = state.day.playing ? 'Pause' : 'Play';
+  els.dayPlay.setAttribute('aria-pressed', state.day.playing ? 'true' : 'false');
+  els.dayPlay.disabled = state.day.reducedMotion;
+  els.dayPlay.title = state.day.reducedMotion
+    ? 'Animation is off because reduced motion is preferred.'
+    : '';
+}
+
+function updateViewSelection() {
+  const isDay = state.view === 'day';
+  document.getElementById('lead').textContent = isDay
+    ? 'Follow the voltage in every home through one day of 2013.'
+    : 'Tap a house to add solar panels. Keep every home at or below 253 volts.';
+  document.body.classList.toggle('view-day', isDay);
+  document.body.classList.toggle('view-limit', !isDay);
+  els.viewLimit.setAttribute('aria-pressed', isDay ? 'false' : 'true');
+  els.viewDay.setAttribute('aria-pressed', isDay ? 'true' : 'false');
+  els.dayControls.hidden = !isDay;
+  els.dayResults.hidden = !isDay;
+  els.challengeSection.hidden = isDay;
+  els.whatIfPanel.hidden = isDay;
+  els.limitWhy.hidden = isDay;
+}
+
+function validateDayData(data) {
+  if (!data || typeof data !== 'object') throw new Error('day.json is not an object');
+  if (!Array.isArray(data.days) || data.days.length !== 4) {
+    throw new Error('day.json must have four days');
+  }
+  for (const day of data.days) {
+    if (
+      !day ||
+      typeof day.id !== 'string' ||
+      typeof day.name !== 'string' ||
+      typeof day.date !== 'string'
+    ) {
+      throw new Error('day.json has an incomplete day entry');
+    }
+    if (!Array.isArray(day.roof_w) || day.roof_w.length !== HALF_HOURS_PER_DAY) {
+      throw new Error('day.json has an invalid roof profile');
+    }
+    if (!Array.isArray(day.load_10w) || day.load_10w.length !== HALF_HOURS_PER_DAY) {
+      throw new Error('day.json has an invalid load profile');
+    }
+    for (const row of day.load_10w) {
+      if (!Array.isArray(row) || row.length !== state.homes.length) {
+        throw new Error('day.json has an invalid load row');
+      }
+    }
+  }
+  if (!data.year || !data.year.medians || typeof data.year.medians !== 'object') {
+    throw new Error('day.json is missing whole-year medians');
+  }
+  return data;
+}
+
+function loadDayData() {
+  if (state.day.loading) return;
+  const attempt = ++state.day.attempt;
+  state.day.loading = true;
+  state.day.failed = false;
+  els.dayLoadStatus.hidden = false;
+  els.dayLoadStatus.textContent = 'Loading the day…';
+  els.dayLoadError.hidden = true;
+  fetch(new URL('../day.json', import.meta.url), { cache: 'no-store' })
+    .then((response) => {
+      if (!response.ok) throw new Error(`day.json: HTTP ${response.status}`);
+      return response.json();
+    })
+    .then((data) => {
+      if (attempt !== state.day.attempt) return;
+      const checked = validateDayData(data);
+      state.day.loading = false;
+      state.day.data = checked;
+      state.day.failed = false;
+      state.day.barOrder = [];
+      els.dayLoadStatus.hidden = true;
+      els.dayLoadError.hidden = true;
+      if (state.desiredView === 'day') {
+        activateDayView();
+      } else {
+        updateDayControlsUI();
+      }
+    })
+    .catch(() => {
+      if (attempt !== state.day.attempt) return;
+      state.day.loading = false;
+      state.day.data = null;
+      state.day.failed = true;
+      els.dayLoadStatus.hidden = true;
+      if (state.desiredView === 'day') {
+        els.dayLoadErrorText.textContent =
+          'Could not load the day data. Check the connection and try again.';
+        els.dayLoadError.hidden = false;
+        state.desiredView = 'limit';
+        updateViewSelection();
+      } else {
+        els.dayLoadError.hidden = true;
+      }
+    });
+}
+
+function setDesiredView(view) {
+  if (view === 'limit') {
+    state.desiredView = 'limit';
+    state.day.computeToken += 1;
+    stopDayPlayback();
+    els.dayCalcStatus.textContent = '';
+    els.dayLoadStatus.hidden = true;
+    els.dayLoadError.hidden = true;
+    if (state.view !== 'limit') {
+      state.view = 'limit';
+      state.selected = null;
+      updateViewSelection();
+      recalc();
+    } else {
+      updateViewSelection();
+      updateDayControlsUI();
+    }
+    return;
+  }
+  const wasDay = state.view === 'day';
+  state.desiredView = 'day';
+  if (state.day.data) {
+    if (wasDay) return;
+    activateDayView();
+    return;
+  }
+  els.dayLoadStatus.hidden = false;
+  els.dayLoadStatus.textContent = 'Loading the day…';
+  els.dayLoadError.hidden = true;
+  if (!state.day.loading) loadDayData();
+}
+
+function activateDayView() {
+  if (!state.day.data) return;
+  state.view = 'day';
+  state.desiredView = 'day';
+  state.selected = null;
+  updateViewSelection();
+  prepareDayBarOrder();
+  updateDayControlsUI();
+  const key = dayResultKey();
+  if (!state.day.result || state.day.resultKey !== key) {
+    requestDayCompute({ resetTime: true });
+    return;
+  }
+  renderDayResult(state.day.result);
+  renderDayTime();
+}
+
+function prepareDayBarOrder() {
+  if (!state.street || state.day.barOrder.length) return;
+  const [tx, ty] = state.street.transformer;
+  const entries = state.homes.map((home, index) => ({
+    index,
+    number: home.number,
+    distance: Math.hypot(home.x - tx, home.y - ty),
+  }));
+  entries.sort((a, b) => a.distance - b.distance || a.number - b.number);
+  state.day.barOrder = entries.map((entry) => entry.index);
+}
+
+function yearLineText(result) {
+  const data = state.day.data;
+  if (!data || !data.year) return '';
+  const medians = data.year.medians;
+  let bestValue = null;
+  let bestEntry = null;
+  let bestDifference = Infinity;
+  for (const [key, entry] of Object.entries(medians)) {
+    const value = Number(key);
+    const difference = Math.abs(value - state.day.voltage);
+    if (difference < bestDifference - 1e-12) {
+      bestDifference = difference;
+      bestValue = value;
+      bestEntry = entry;
+    }
+  }
+  if (!bestEntry) return '';
+  const prefix = `Over the whole year at ${formatYearVoltage(bestValue)} V: `;
+  const streets = data.year.streets;
+  const suffix = ` (middle of ${streets} streets).`;
+  if (result.rule === 'none') {
+    const hours = Math.round(bestEntry.hours);
+    return `${prefix}homes would exceed the limit in ${hours} ${hours === 1 ? 'hour' : 'hours'} a year${suffix}`;
+  }
+  const lost = result.rule === 'equal' ? bestEntry.equal : bestEntry.local;
+  const worst =
+    result.rule === 'equal' ? formatYearLoss(bestEntry.equal) : String(Math.round(bestEntry.worst));
+  return `${prefix}${formatYearLoss(lost)} % lost, worst home ${worst} %${suffix}`;
+}
+
+function svgElement(name, attrs = {}, text = null) {
+  const element = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) {
+    element.setAttribute(key, String(value));
+  }
+  if (text !== null) element.textContent = text;
+  return element;
+}
+
+function renderDayChart(result) {
+  const svg = els.dayChart;
+  if (!svg) return;
+  const wrap = svg.parentElement;
+  const width = Math.max(280, Math.round((wrap && wrap.clientWidth) || 600));
+  const height = 240;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const left = width < 420 ? 46 : 54;
+  const right = width < 420 ? 12 : 18;
+  const top = 24;
+  const bottom = 34;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const selected = result.maxVoltage;
+  const noTrim = result.noTrimMaxVoltage;
+  let lo = LIMIT;
+  let hi = LIMIT;
+  for (let i = 0; i < HALF_HOURS_PER_DAY; i += 1) {
+    lo = Math.min(lo, selected[i], noTrim[i]);
+    hi = Math.max(hi, selected[i], noTrim[i]);
+  }
+  const yMin = Math.floor((lo - 2) / 5) * 5;
+  let yMax = Math.ceil((hi + 2) / 5) * 5;
+  if (yMax - yMin < 10) yMax = yMin + 10;
+  const xFor = (hourIndex) => left + ((hourIndex * 0.5) / 23.5) * plotW;
+  const yFor = (value) => top + ((yMax - value) / (yMax - yMin)) * plotH;
+
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const title = svgElement('title', { id: 'day-chart-title' }, 'Highest home voltage through the day');
+  const desc = svgElement(
+    'desc',
+    { id: 'day-chart-desc' },
+    'Highest home voltage per half hour with the 253 volt limit, the no trimming comparison dashed, and the current time cursor.',
+  );
+  svg.appendChild(title);
+  svg.appendChild(desc);
+
+  const yStart = Math.ceil(yMin / 5) * 5;
+  for (let tick = yStart; tick <= yMax; tick += 5) {
+    const y = yFor(tick);
+    svg.appendChild(
+      svgElement('line', { class: 'chart-grid', x1: left, x2: left + plotW, y1: y, y2: y }),
+    );
+    svg.appendChild(
+      svgElement(
+        'text',
+        { class: 'chart-tick', x: left - 6, y: y + 4, 'text-anchor': 'end' },
+        String(tick),
+      ),
+    );
+  }
+  svg.appendChild(
+    svgElement('line', { class: 'chart-axis', x1: left, x2: left, y1: top, y2: top + plotH }),
+  );
+  svg.appendChild(
+    svgElement(
+      'line',
+      { class: 'chart-axis', x1: left, x2: left + plotW, y1: top + plotH, y2: top + plotH },
+    ),
+  );
+  svg.appendChild(
+    svgElement('text', { class: 'chart-axis-title', x: 6, y: top - 8, 'text-anchor': 'start' }, 'V'),
+  );
+  for (const hour of [0, 6, 12, 18]) {
+    const x = left + (hour / 23.5) * plotW;
+    svg.appendChild(
+      svgElement(
+        'line',
+        { class: 'chart-axis', x1: x, x2: x, y1: top + plotH, y2: top + plotH + 4 },
+      ),
+    );
+    svg.appendChild(
+      svgElement(
+        'text',
+        { class: 'chart-tick', x, y: top + plotH + 17, 'text-anchor': 'middle' },
+        String(hour),
+      ),
+    );
+  }
+  svg.appendChild(
+    svgElement(
+      'text',
+      { class: 'chart-axis-title', x: left + plotW, y: height - 4, 'text-anchor': 'end' },
+      'hours',
+    ),
+  );
+
+  const yLimit = yFor(LIMIT);
+  svg.appendChild(
+    svgElement(
+      'line',
+      { class: 'chart-limit', x1: left, x2: left + plotW, y1: yLimit, y2: yLimit },
+    ),
+  );
+  svg.appendChild(
+    svgElement(
+      'text',
+      { class: 'chart-limit-label', x: left + plotW - 2, y: yLimit - 4, 'text-anchor': 'end' },
+      '253 V',
+    ),
+  );
+
+  const pathFor = (values, className) => {
+    let d = '';
+    for (let i = 0; i < HALF_HOURS_PER_DAY; i += 1) {
+      const x = xFor(i).toFixed(2);
+      const y = yFor(values[i]).toFixed(2);
+      d += `${i === 0 ? 'M' : 'L'}${x} ${y}`;
+    }
+    svg.appendChild(svgElement('path', { class: className, d }));
+  };
+  pathFor(noTrim, 'chart-noline');
+  pathFor(selected, 'chart-line');
+  svg.appendChild(
+    svgElement(
+      'text',
+      { class: 'chart-legend-text', x: left + plotW, y: 14, 'text-anchor': 'end' },
+      'Dashed: no trimming',
+    ),
+  );
+
+  const cursorLine = svgElement('line', {
+    class: 'chart-cursor',
+    x1: 0,
+    x2: 0,
+    y1: top,
+    y2: top + plotH,
+  });
+  const cursorDot = svgElement('circle', { class: 'chart-dot', r: 4, cx: 0, cy: 0 });
+  svg.appendChild(cursorLine);
+  svg.appendChild(cursorDot);
+  state.day.chart = { left, top, plotW, plotH, yMin, yMax, xFor, yFor, cursorLine, cursorDot, desc };
+  updateDayChartCursor();
+}
+
+function updateDayChartCursor() {
+  const chart = state.day.chart;
+  const result = state.day.result;
+  if (!chart || !result) return;
+  const hour = state.day.timeIndex;
+  const x = chart.xFor(hour);
+  const y = chart.yFor(result.maxVoltage[hour]);
+  chart.cursorLine.setAttribute('x1', x.toFixed(2));
+  chart.cursorLine.setAttribute('x2', x.toFixed(2));
+  chart.cursorDot.setAttribute('cx', x.toFixed(2));
+  chart.cursorDot.setAttribute('cy', y.toFixed(2));
+  chart.desc.textContent =
+    `At ${formatTime(hour)} the highest home voltage is ${result.maxVoltage[hour].toFixed(1)} volts; ` +
+    `with no trimming it would be ${result.noTrimMaxVoltage[hour].toFixed(1)} volts.`;
+}
+
+function renderDayBars(result) {
+  prepareDayBarOrder();
+  let maxLoss = 0;
+  for (let i = 0; i < result.homeLossPct.length; i += 1) {
+    if (result.homeLossPct[i] > maxLoss) maxLoss = result.homeLossPct[i];
+  }
+  els.dayBars.textContent = '';
+  for (const index of state.day.barOrder) {
+    const home = state.homes[index];
+    const pct = result.homeLossPct[index];
+    const column = document.createElement('div');
+    column.className = 'day-bar-col';
+    column.title = `Home ${home.number}, phase ${home.phase}: ${pct.toFixed(2)} %`;
+    column.setAttribute('role', 'img');
+    column.setAttribute('aria-label', `Home ${home.number}, phase ${home.phase}: ${pct.toFixed(2)} percent lost`);
+    const track = document.createElement('div');
+    track.className = 'day-bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'day-bar-fill';
+    const share = maxLoss > 0 ? (pct / maxLoss) * 100 : 0;
+    fill.style.height = `${Math.max(0, Math.min(100, share)).toFixed(2)}%`;
+    track.appendChild(fill);
+    column.appendChild(track);
+    const phase = document.createElement('span');
+    phase.className = 'day-bar-phase';
+    phase.textContent = home.phase;
+    column.appendChild(phase);
+    els.dayBars.appendChild(column);
+  }
+  if (!state.day.barsScrolled) {
+    // On a narrow screen start at the far homes, where the losses are.
+    const box = document.getElementById('day-bars-scroll');
+    requestAnimationFrame(() => {
+      box.scrollLeft = box.scrollWidth;
+    });
+    state.day.barsScrolled = true;
+  }
+  els.dayBarsCaption.textContent =
+    maxLoss > 0
+      ? `Tallest bar: ${maxLoss.toFixed(2)} % of that home's solar energy today.`
+      : 'No solar energy was lost today.';
+}
+
+function renderDayResult(result) {
+  els.dayLost.textContent = result.totalLossPct.toFixed(2);
+  const worstHomeText =
+    result.rule === 'none' || result.worstHomeLossPct < 0.005
+      ? 'None · 0.00 %'
+      : `${result.rule === 'equal' ? 'All equal' : `Home ${result.worstHomeIndex + 1}`} · ${result.worstHomeLossPct.toFixed(2)} %`;
+  els.dayWorst.textContent = worstHomeText;
+  els.dayTrimLabel.textContent =
+    result.rule === 'none' ? 'Half hours over 253 V' : 'Half hours with trimming';
+  els.dayTrimHours.textContent = String(
+    result.rule === 'none' ? result.overLimitHalfHours : result.trimmedHalfHours,
+  );
+  els.dayLowest.textContent = result.lowestVoltage.toFixed(1);
+  els.dayYearLine.textContent = yearLineText(result);
+  renderDayChart(result);
+  renderDayBars(result);
+}
+
+function renderDayTime() {
+  const result = state.day.result;
+  if (!result || state.view !== 'day') return;
+  const hour = state.day.timeIndex;
+  const day = dayCurrentDay();
+  if (!day) return;
+  const voltages = result.voltages[hour];
+  const threshold = result.rule === 'none' ? LIMIT + 1e-9 : LIMIT + DAY_OVER_THRESHOLD_V;
+  let maxVoltage = -Infinity;
+  let highestIndex = 0;
+  const overLimit = [];
+  for (let i = 0; i < voltages.length; i += 1) {
+    if (voltages[i] > maxVoltage) {
+      maxVoltage = voltages[i];
+      highestIndex = i;
+    }
+    if (voltages[i] > threshold) overLimit.push(i);
+  }
+  state.voltages = voltages;
+  state.summary = { maxVoltage, highestIndex, overLimit };
+
+  const available = Number(day.roof_w[hour]);
+  const houses = state.elements.houses;
+  const fills = state.elements.trimFills;
+  for (let i = 0; i < houses.length; i += 1) {
+    const house = state.homes[i];
+    const group = houses[i];
+    const voltage = voltages[i];
+    const over = voltage > threshold;
+    const power = result.power[hour][i];
+    const loss = available - power;
+    const trimmed = loss > TRIMMED_THRESHOLD_W;
+    const share = available > 0 ? Math.max(0, Math.min(1, power / available)) : 1;
+    group.classList.toggle('solar', true);
+    group.classList.toggle('over', over);
+    group.classList.toggle('selected', state.selected === i);
+    group.classList.toggle('trimmed', trimmed);
+    group.setAttribute('aria-pressed', 'true');
+    if (fills[i]) {
+      const height = 10 * share;
+      fills[i].setAttribute('y', (7 - height).toFixed(2));
+      fills[i].setAttribute('height', height.toFixed(2));
+    }
+    const sharePercent = Math.round(share * 100);
+    group.setAttribute(
+      'aria-label',
+      `House ${house.number}, phase ${house.phase}, solar roof, ${formatVoltage(voltage)} volts` +
+        `${over ? ', over the 253 volt limit' : ''}` +
+        `${trimmed ? `, trimmed to ${sharePercent} percent of its solar power` : ''}. ` +
+        `Press Enter or Space to see its details.`,
+    );
+  }
+  els.dayTime.value = String(hour);
+  els.dayTimeValue.textContent = formatTime(hour);
+  updateDayControlsUI();
+  updateStats();
+  renderLabels();
+  updateHouseInfo();
+  updateDayChartCursor();
+}
+
+function requestDayCompute({ resetTime = false } = {}) {
+  if (!state.day.data || !state.network) return;
+  const token = ++state.day.computeToken;
+  const dayIndex = state.day.dayIndex;
+  const rule = state.day.rule;
+  const voltage = state.day.voltage;
+  const key = `${dayIndex}|${rule}|${voltage}`;
+  const apply = (result) => {
+    if (token !== state.day.computeToken) return;
+    state.day.result = result;
+    state.day.resultKey = key;
+    if (resetTime) state.day.timeIndex = result.mostTrimmingHour;
+    state.day.timeIndex = Math.max(
+      0,
+      Math.min(HALF_HOURS_PER_DAY - 1, state.day.timeIndex),
+    );
+    els.dayCalcStatus.textContent = '';
+    if (state.view === 'day') {
+      renderDayResult(result);
+      renderDayTime();
+    }
+  };
+  const cached = state.day.cache.get(key);
+  if (cached) {
+    apply(cached);
+    return;
+  }
+  els.dayCalcStatus.textContent = 'Calculating the day…';
+  window.setTimeout(() => {
+    if (token !== state.day.computeToken) return;
+    const day = state.day.data.days[dayIndex];
+    const result = computeDay(state.network, day, rule, {
+      busbarVoltage: voltage,
+      limit: LIMIT,
+    });
+    state.day.cache.set(key, result);
+    apply(result);
+  }, 0);
+}
+
+function stopDayPlayback() {
+  if (state.day.playTimer) {
+    window.clearTimeout(state.day.playTimer);
+    state.day.playTimer = 0;
+  }
+  state.day.playing = false;
+}
+
+function startDayPlayback() {
+  if (state.day.reducedMotion || !state.day.result) return;
+  if (state.day.timeIndex >= HALF_HOURS_PER_DAY - 1) {
+    state.day.timeIndex = 0;
+    renderDayTime();
+  }
+  state.day.playing = true;
+  updateDayControlsUI();
+  const tick = () => {
+    if (!state.day.playing) return;
+    if (state.day.timeIndex >= HALF_HOURS_PER_DAY - 1) {
+      stopDayPlayback();
+      updateDayControlsUI();
+      return;
+    }
+    state.day.timeIndex += 1;
+    renderDayTime();
+    if (state.day.timeIndex >= HALF_HOURS_PER_DAY - 1) {
+      stopDayPlayback();
+      updateDayControlsUI();
+      return;
+    }
+    state.day.playTimer = window.setTimeout(tick, PLAY_STEP_MS);
+  };
+  state.day.playTimer = window.setTimeout(tick, PLAY_STEP_MS);
+}
+
+function toggleDayPlayback() {
+  if (state.day.reducedMotion) return;
+  if (state.day.playing) {
+    stopDayPlayback();
+    updateDayControlsUI();
+  } else {
+    startDayPlayback();
+  }
+}
+
+function setupDayMotionPreference() {
+  if (typeof window.matchMedia !== 'function') return;
+  const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+  state.day.reducedMotion = query.matches;
+  const apply = () => {
+    state.day.reducedMotion = query.matches;
+    if (state.day.reducedMotion) stopDayPlayback();
+    updateDayControlsUI();
+  };
+  if (typeof query.addEventListener === 'function') query.addEventListener('change', apply);
+  else if (typeof query.addListener === 'function') query.addListener(apply);
+  updateDayControlsUI();
+}
+
+function bindDayControls() {
+  els.viewLimit.addEventListener('click', () => setDesiredView('limit'));
+  els.viewDay.addEventListener('click', () => setDesiredView('day'));
+  els.dayRetry.addEventListener('click', () => {
+    state.desiredView = 'day';
+    loadDayData();
+  });
+  for (const button of els.dayRuleButtons) {
+    button.addEventListener('click', () => {
+      const rule = button.dataset.rule;
+      if (!rule || rule === state.day.rule) return;
+      state.day.rule = rule;
+      stopDayPlayback();
+      updateDayControlsUI();
+      requestDayCompute({ resetTime: false });
+    });
+  }
+  for (const button of els.dayButtons) {
+    button.addEventListener('click', () => {
+      const id = button.dataset.day;
+      let nextIndex = ['sunniest', 'ordinary', 'hardest', 'dark'].indexOf(id);
+      if (state.day.data) {
+        const found = state.day.data.days.findIndex((day) => day.id === id);
+        if (found >= 0) nextIndex = found;
+      }
+      if (nextIndex < 0 || nextIndex === state.day.dayIndex) return;
+      state.day.dayIndex = nextIndex;
+      stopDayPlayback();
+      updateDayControlsUI();
+      requestDayCompute({ resetTime: true });
+    });
+  }
+  els.dayVoltage.addEventListener('input', () => {
+    state.day.voltage = Number(els.dayVoltage.value);
+    stopDayPlayback();
+    updateDayControlsUI();
+    requestDayCompute({ resetTime: false });
+  });
+  els.dayTime.addEventListener('input', () => {
+    state.day.timeIndex = Number(els.dayTime.value);
+    stopDayPlayback();
+    renderDayTime();
+  });
+  els.dayPlay.addEventListener('click', toggleDayPlayback);
+  setupDayMotionPreference();
+}
+
 async function init() {
   try {
     const response = await fetch(new URL('../street.json', import.meta.url));
@@ -1070,6 +1857,8 @@ async function init() {
     state.roofs = new Uint8Array(state.homes.length);
     bindControls();
     buildMapDOM();
+    bindDayControls();
+    updateViewSelection();
     resetSettings();
     els.challengeLine.textContent =
       `Fit as many roofs as you can. The best possible is ${state.street.facts.maximum_roofs}.`;

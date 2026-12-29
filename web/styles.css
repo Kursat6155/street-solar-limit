@@ -91,7 +91,7 @@ button {
 }
 button:hover { background: var(--track); }
 button:disabled { opacity: 0.45; cursor: default; }
-button.small { min-height: 36px; padding: 4px 12px; font-size: 0.9rem; }
+button.small { min-height: 44px; padding: 4px 12px; font-size: 0.9rem; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 input[type="range"] {
   width: 100%;
@@ -247,12 +247,12 @@ input[type="range"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 3px;
   color: #fff;
   font-style: normal;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
 }
 .legend-house.phase-a { background: var(--phase-a); }
@@ -307,7 +307,7 @@ input[type="range"] {
 .transformer-icon { fill: var(--ink); }
 .transformer-letter {
   fill: var(--card);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   pointer-events: none;
 }
@@ -323,7 +323,7 @@ input[type="range"] {
 }
 .house.solar .house-shape { fill: var(--phase); }
 .phase-letter {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   fill: var(--phase);
   pointer-events: none;
@@ -362,7 +362,19 @@ input[type="range"] {
 .warning-badge { display: none; pointer-events: none; }
 .house.over .warning-badge { display: inline; }
 .warning-badge circle { fill: var(--red); stroke: var(--card); stroke-width: 1; }
-.warning-badge text { fill: #fff; font-size: 9px; font-weight: 700; }
+.warning-badge text { fill: #fff; font-size: 11px; font-weight: 700; }
+.trim-indicator { display: none; pointer-events: none; }
+.house.trimmed .trim-indicator { display: inline; }
+.trim-arrow {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ink);
+  stroke: var(--card);
+  stroke-width: 2.4px;
+  paint-order: stroke;
+}
+.trim-level-track { fill: var(--card); stroke: var(--ink); stroke-width: 0.8; }
+.trim-level-fill { fill: var(--ink); }
 .map-label { pointer-events: none; }
 .label-bg { fill: var(--card); stroke: var(--line); stroke-width: 1; }
 .label-text {
@@ -399,6 +411,73 @@ input[type="range"] {
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .result { min-height: 1.4em; font-size: 0.95rem; margin-bottom: 0; }
 .why p { max-width: 75ch; }
+.view-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.view-button { flex: 1 1 160px; }
+.view-button[aria-pressed="true"],
+.rule-btn[aria-pressed="true"],
+.day-btn[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+.view-button[aria-pressed="true"]:hover,
+.rule-btn[aria-pressed="true"]:hover,
+.day-btn[aria-pressed="true"]:hover { background: var(--ink); }
+.day-load-status { font-size: 0.92rem; color: var(--soft); margin: -4px 0 10px; }
+.day-load-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 14px; }
+.day-controls { margin-bottom: 18px; }
+.control-label { font-weight: 600; }
+.time-row { display: flex; align-items: center; gap: 10px; }
+.time-row input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.time-row button { flex: 0 0 auto; min-width: 78px; }
+.day-date { min-height: 1.2em; }
+body.view-limit .day-only { display: none; }
+.legend-trim { color: var(--ink); font-style: normal; font-weight: 700; font-size: 11px; }
+.day-results { margin-bottom: 0; }
+.day-chart-panel { margin-bottom: 18px; }
+.day-chart-wrap { width: 100%; overflow: hidden; }
+#day-chart { display: block; width: 100%; height: 240px; }
+.chart-axis { stroke: var(--line); stroke-width: 1; }
+.chart-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+.chart-tick { font-size: 12px; fill: var(--soft); }
+.chart-axis-title { font-size: 12px; fill: var(--soft); font-weight: 600; }
+.chart-limit { stroke: var(--red); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart-limit-label { font-size: 12px; fill: var(--red); font-weight: 700; }
+.chart-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-noline { fill: none; stroke: var(--soft); stroke-width: 1.6; stroke-dasharray: 6 4; }
+.chart-cursor { stroke: var(--focus); stroke-width: 1.4; }
+.chart-dot { fill: var(--focus); stroke: var(--card); stroke-width: 1.5; }
+.chart-legend-text { font-size: 11px; fill: var(--soft); }
+.day-bars-panel { margin-bottom: 18px; }
+.day-bars-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.day-bars { display: flex; align-items: flex-end; gap: 2px; width: max-content; min-width: 100%; padding: 0 2px; }
+.day-bar-col { display: flex; flex: 0 0 13px; flex-direction: column; align-items: center; width: 13px; }
+.day-bar-track {
+  display: flex;
+  align-items: flex-end;
+  width: 8px;
+  height: 120px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--track);
+}
+.day-bar-fill { width: 100%; background: var(--red); border-radius: 2px 2px 0 0; }
+.day-bar-phase { margin-top: 2px; font-size: 11px; font-weight: 600; line-height: 1.2; color: var(--soft); }
+.day-numbers { margin-bottom: 16px; }
+.day-numbers #day-worst { font-size: clamp(0.95rem, 2.8vw, 1.12rem); }
+.day-year-line {
+  max-width: none;
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-weight: 600;
+}
+.day-why { margin-bottom: 26px; }
 footer {
   text-align: center;
   padding: 18px;
@@ -416,15 +495,18 @@ footer .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6p
   section { margin-bottom: 18px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-bottom: 5px; }
   .stat { padding: 5px 8px; }
-  .stat-label { font-size: 0.65rem; }
+  .stat-label { font-size: 0.6875rem; }
   .stat strong { font-size: 1rem; line-height: 1.2; }
   .stat-phases strong { font-size: 0.82rem; }
-  .gauge-scale { height: 15px; font-size: 0.66rem; }
+  .gauge-scale { height: 15px; font-size: 0.6875rem; }
   .gauge { height: 10px; }
+  .view-switch { gap: 6px; }
+  .view-button { flex: 1 1 0; padding: 6px 8px; }
+  .day-controls .buttons button { flex: 1 1 auto; }
   .map-section { margin-left: -12px; margin-right: -12px; }
   .map-bar { padding: 0 12px; margin-bottom: 4px; gap: 4px 8px; }
-  .legend { gap: 3px 6px; font-size: 0.66rem; }
-  #zoom-toggle { min-height: 34px; padding: 4px 8px; font-size: 0.82rem; }
+  .legend { gap: 3px 6px; font-size: 0.6875rem; }
+  #zoom-toggle { min-height: 44px; padding: 4px 8px; font-size: 0.82rem; }
   .map-card {
     border-left: 0;
     border-right: 0;

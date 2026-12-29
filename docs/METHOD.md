@@ -290,11 +290,14 @@ approximation of a nonlinear AC flow. Every candidate set that the screen
 flags is solved with the exact fixed point, and the three-phase screen is
 checked with exact flows of its extreme sets.
 
-The model covers one feeder, one snapshot, a stiff balanced busbar, identical
-roofs, and no transformer impedance or line charging. It does not check cable
-current ratings (the published ratings are placeholders), protection,
-regulator action, time series, or unbalanced transformer connections. It is a
-teaching and screening model, not a connection assessment.
+The snapshot model in Sections 1 to 12 covers one feeder, one operating point,
+a stiff balanced busbar, identical roofs, and no transformer impedance or line
+charging. It does not check cable current ratings (the published ratings are
+placeholders), protection, regulator action, or unbalanced transformer
+connections. It is a teaching and screening model, not a connection assessment.
+Sections 15 to 19 extend the same feeder to a whole year with measured
+half-hourly homes and hourly weather; Section 20 lists the extra limits of that
+extension.
 
 ## 14. Exercises with answers
 
@@ -332,3 +335,280 @@ Answer: it checks all choices with 55, 54, 53, and 52 roofs:
 needed to prove that 51 is the maximum when one feasible 51-roof choice is
 already known; they are enumerated only in the study to find the lowest maximum
 voltage among 51-roof choices and the number that fit.
+
+## Part II: a whole year on the same street
+
+The question in v0.1.0 was how many roofs fit in one snapshot. In operation a
+street already has roofs, the sun and demand vary through the year, and a few
+hours may push one home past 253 V. The whole-year model asks whether it is
+better to refuse some roofs in advance or to let every inverter trim its power
+during those hours. All numbers below are model outputs for the packaged 2013
+London data; they are not field measurements.
+
+## 15. From weather to roof power
+
+`data/weather.npz` holds hourly ERA5 reanalysis for London in 2013: global and
+diffuse horizontal irradiance in W/m2, direct normal irradiance in 0.1 W/m2,
+and air temperature in 0.1 degrees C. Radiation at stamp `h` is the mean over
+the hour before `h`. The year loop needs the hour from `k` to `k+1`, so the
+code shifts the series by one stamp, repeats the last stamp for the final hour,
+and repeats each hour twice to obtain 17,520 half hours. Half hour `i` is
+centred at absolute hour `h = 0.5 i + 0.25` from the start of 2013 (GMT).
+
+The sun position follows the usual simple astronomical formulas. The day number
+is `n = floor(h / 24) + 1`, the seasonal angle is `B = 2 pi (n - 81) / 364`, and
+the equation of time in minutes and declination in degrees are:
+
+```math
+\mathrm{EOT} = 9.87 \sin(2B) - 7.53 \cos(B) - 1.5 \sin(B)
+```
+
+```math
+\delta = 23.45^\circ \sin\left(\frac{2\pi (284 + n)}{365}\right)
+```
+
+The hour angle uses longitude `lambda` in degrees east (negative for London's
+0.128 degrees west):
+
+```math
+\omega = 15^\circ \left(h \bmod 24 + \frac{\mathrm{EOT}}{60} + \frac{\lambda}{15} - 12\right)
+```
+
+With latitude `phi = 51.507` degrees, tilt `beta = 35` degrees, and azimuth
+`gamma = 0` for south, the cosine of the zenith angle and the incidence angle
+on the roof are:
+
+```math
+\cos\theta_z = \sin\phi \sin\delta + \cos\phi \cos\delta \cos\omega
+```
+
+```math
+\cos\theta_i = \cos\beta \cos\theta_z + \sin\beta \left(\cos\gamma (\sin\phi \cos\delta \cos\omega - \cos\phi \sin\delta) + \sin\gamma \cos\delta \sin\omega\right)
+```
+
+Plane-of-array irradiance in W/m2 combines direct, isotropic diffuse, and
+ground-reflected light with albedo `rho = 0.2`:
+
+```math
+G_{\mathrm{POA}} = \mathbf{1}_{\cos\theta_z > 0} D_{\mathrm{DNI}} \max(\cos\theta_i, 0) + D_{\mathrm{DHI}} \frac{1 + \cos\beta}{2} + \rho D_{\mathrm{GHI}} \frac{1 - \cos\beta}{2}
+```
+
+The cell temperature rises by 25 K per 800 W/m2 of plane-of-array irradiance.
+With power temperature coefficient `alpha = -0.004` per degree C, system loss
+`l_s = 0.14`, and a 4 kWp array clipped at a 3.68 kW inverter:
+
+```math
+T_c = T_a + 25 \frac{G_{\mathrm{POA}}}{800}
+```
+
+```math
+P_{\mathrm{DC}} = P_{\mathrm{kWp}} \frac{G_{\mathrm{POA}}}{1000} \left(1 + \alpha (T_c - 25)\right) (1 - l_s)
+```
+
+```math
+P = \min\left(\max(P_{\mathrm{DC}}, 0), P_{\mathrm{inv}}\right)
+```
+
+Worked half hour by hand. Take the half hour starting at 12:00 on 21 June 2013
+(day 172, index 8232), centred at 12:15. It uses hourly stamp 4117, which
+describes 12:00 to 13:00, with `G_GHI = 353`, `G_DHI = 293`, `D_DNI = 68.4`
+W/m2, and `T_a = 18.6` degrees C. The formulas give `B = 90` degrees,
+`EOT = -1.5` min, `delta = 23.45` degrees, `omega = 3.25` degrees,
+`cos theta_z = 0.88156`, and `cos theta_i = 0.99126`. Then:
+
+* direct term: `68.4 * 0.99126 = 67.80` W/m2;
+* diffuse term: `293 * (1 + cos 35 degrees) / 2 = 266.50` W/m2;
+* ground term: `0.2 * 353 * (1 - cos 35 degrees) / 2 = 6.38` W/m2;
+* total `G_POA = 340.69` W/m2, cell temperature `18.6 + 340.69 * 25 / 800 = 29.25` degrees C;
+* AC power: `4 * 0.34069 * (1 - 0.004 * 4.25) * 0.86 = 1.152` kW.
+
+The clear-sky function `clear_sky_power()` is the same idea with no clouds:
+direct normal irradiance is `1353 * 0.7 ** (air_mass ** 0.678)`, diffuse is
+0.12 of direct, the performance ratio is a constant 0.86, and the array is
+clipped at 3.68 kW. It is an upper bound over the year, not a forecast. Over
+2013 the real-weather roof produces 4,050 kWh (about 1,012 kWh per kWp, peak
+3.26 kW), while the cloudless model produces 7,318 kWh.
+
+## 16. The year loop
+
+The 55 homes of street `k` are drawn once from the 220 packaged homes with
+`numpy.random.default_rng(k).choice(220, 55, replace=False)` and keep the same
+home numbers all year. Their demand `L_hj` is in W, with `h` the half hour and
+`j` the home. Available solar power `A_hj = pv_h` is the same for every roof
+in a street, and the exact flow of Section 4 is solved in batches with net
+export `A_hj - L_hj`. The batch solver stops at `1e-9` V.
+
+Only daylight half hours with `pv_h > 50` W contribute to the highest-voltage
+statistic. A half hour is "hot" when the all-roof voltage exceeds 253 V; only
+hot half hours need trimming. With trimmed export `P_hj` (local) or `Q_hj`
+(equal cut), annual solar energy is `Y = sum_h pv_h` in W half hours. The 0.5 h
+factor cancels in every ratio, so the loss of home `j` as a share of its own
+annual solar energy is:
+
+```math
+\ell_j = \frac{\sum_h (A_{hj} - P_{hj})}{Y}
+```
+
+The summary reports 100 times the mean of `ell_j` (own trimming loss), 100
+times its maximum (worst home), the counts of homes above 0.1 % and above 5 %,
+and for the equal cut the mean loss of all homes. `vmin` is the lowest voltage
+of the year with no solar at all, computed from `-L_hj` over all 17,520 half
+hours; it checks that lowering the busbar does not push winter evenings below
+the 216.2 V statutory floor.
+
+## 17. Trimming as a complementarity problem
+
+Drop the half-hour index for one hot interval. Home `i` has available power
+`A_i >= 0`, chooses export `P_i`, and must satisfy:
+
+```math
+0 \le P_i \le A_i, \qquad |V_i(P)| \le V_{\mathrm{limit}}
+```
+
+Local trimming is the rule that every inverter lowers only its own power until
+its own voltage is at most the limit. At the settled point either the inverter
+gives all it has (`P_i = A_i`) and its voltage is below or at the limit, or it
+is trimmed (`P_i < A_i`) and its voltage equals the limit. With
+`r_i = |V_i| - V_limit`, the loop stops when `r_i < 1e-4` V at every home that
+exports and `r_i > -1e-4` V at every home that is trimmed.
+
+The solver in `trim_local` starts from `P = A` (or zero if asked) and repeats
+two levels. The outer level solves the exact fixed-point flow at the current
+`P`. The inner level runs projected Gauss-Seidel sweeps on the linear
+voltage-rise model. Around the flat source voltage `V_0`, a real injection
+change `Delta P_j` changes the magnitude at home `i` by
+`J_ij Delta P_j / (V_0 * 1.03)`, where the phase unit `e_i` is the source
+phasor on home `i`'s phase and:
+
+```math
+J_{ij} = \mathrm{Re}\left(M_{ij} \frac{e_j}{e_i}\right)
+```
+
+The factor 1.03 approximates the ratio of actual voltage to `V_0`; the outer
+exact flow removes that approximation. A sweep visits homes in order and moves
+home `i` by:
+
+```math
+P_i \leftarrow \mathrm{clip}\left(P_i - \frac{r_i}{J_{ii} / (V_0 \cdot 1.03)}, 0, A_i\right)
+```
+
+and updates the linear residual of every home by the matrix column `J[:, i]`
+times the power change. Sweeps stop when no home moves by more than 0.01 W.
+The outer loop stops when the exact flow shows no breach or unused room above
+`1e-4` V, and raises `RuntimeError` after 40 outer passes if that never
+happens. A naive single-loop feedback with a large gain oscillates and reports
+the wrong annual energy; the separate exact-flow correction prevents that.
+
+Small two-home example by hand. Take the one-phase two-home feeder of Section 1
+with `M = [[0.02, 0.02], [0.02, 0.04]]` ohm, source `V_0 = 240` V, limit
+`V_limit = 240.5` V, no load, and `A = [2400, 2400]` W. The linear sensitivities
+are `J_ij / 240` V/W. At full export the voltages are:
+
+```math
+V_1 = 240 + \frac{0.02 \cdot 2400 + 0.02 \cdot 2400}{240} = 240.40\thinspace\mathrm{V}
+```
+
+```math
+V_2 = 240 + \frac{0.02 \cdot 2400 + 0.04 \cdot 2400}{240} = 240.60\thinspace\mathrm{V}
+```
+
+Home 1 is within the limit at full power. Home 2 must trim until its own
+voltage reaches 240.5 V:
+
+```math
+240 + \frac{0.02 \cdot 2400 + 0.04 P_2}{240} = 240.5
+```
+
+This gives `0.04 P_2 = 72` and `P_2 = 1800` W. Check home 1:
+`V_1 = 240 + (0.02 * 2400 + 0.02 * 1800) / 240 = 240.35` V, still below the
+limit. The solution `P = [2400, 1800]` W has unused power only at home 2, and
+home 2 sits exactly at the limit; the two complementarity conditions hold.
+
+## 18. Uniqueness and the equal cut
+
+Why is the linear trimming answer unique? The matrix `J` is not symmetric when
+homes sit on different phases, but its symmetric part
+`S = (J + J^T) / 2` is positive definite. Numerically the smallest eigenvalue
+of `S` for the 55-home feeder is 0.0047 ohm, well above zero. Every principal
+submatrix of `J` also has a positive definite symmetric part, so every
+principal minor is positive and `J` is a P-matrix. A linear complementarity
+problem with a P-matrix has a unique solution for every right-hand side
+(Samelson-Thompson). The code therefore solves a well-posed problem on each
+hot half hour, and a test confirms that starting from full power and from zero
+power settles to the same export within 1 W. The exact nonlinear flow keeps
+that solution within the `1e-4` V tolerance.
+
+The equal cut is a fairness benchmark, not a local control law. Every roof gets
+the same share `s` of its available power in a hot half hour, `Q_i = s A_i`,
+and `s` is the largest value in `[0, 1]` for which every home stays at or below
+253 V. The code finds `s` by 22 bisection steps, narrowing the interval to
+`2^-22`, roughly `2.4e-7`. A half hour already within the limit keeps `s = 1`.
+Because all 55 roofs have the same profile, an equal cut spreads the same
+fraction of annual energy over all 55 homes; the fair line in the fairness
+figure is that one value. It is not the least-energy solution: in the 245 V
+median street it loses 5.72 % of the street's solar energy against 1.50 % for
+own trimming, because it also trims roofs whose own voltage had room.
+
+## 19. Validation of the year model
+
+The solar model gives 4,049.9 kWh per roof for 2013 (4,050 kWh to the nearest
+kWh, 1,012 kWh per kWp), a peak of 3.255 kW, and 18.5 hours above 3 kW. The
+cloudless model gives 7,318 kWh, a sensible upper bound.
+
+The year study in `results/year.json` covers 20 deterministic streets at
+235.0, 240.18, 242.5, 245.0, 247.5, and 250.0 V, plus cloudless bounds for
+streets 0 to 2 at five voltages. Each street's annual energy, highest voltage,
+hot hours, local and equal losses, affected-home counts, and winter minimum
+are stored. The test suite checks the annual yield, two reference streets at
+245 V on six sampled hot half hours each (total trimmed power to within 0.02 %),
+complementarity and box bounds, agreement between full and zero starts within
+1 W, the equal-cut limit at 247.5 V, the zero-hot-hours case at 235 V, and
+byte equality of the packaged data and `data/`. The power flow tolerance is
+`1e-9` V, local trimming stops at `1e-4` V, and equal-cut bisection uses 22
+steps. The full run is deterministic in the seeds `k` and is stored to the
+printed digits.
+
+## 20. Limits of the year model
+
+* Half-hour averages hide short peaks: a cloud edge or switching event can
+  raise voltage for seconds to minutes above the half-hour mean.
+* ERA5 reanalysis smooths clouds and does not resolve one street. Real clear
+  peaks are higher, which is why the cloudless-sky bound is reported next to
+  the real-weather results.
+* The homes are London smart-meter homes placed on the published test feeder,
+  not one real street. The transformer busbar is stiff, with no series
+  impedance or tap-changer dynamics.
+* No cable current limit is checked (the published ratings are placeholders).
+  Local control is ideal, with no measurement delay, communication, inverter
+  response time, or droop characteristic.
+* All roofs are identical 4 kWp south arrays with no shading, soiling,
+  orientation spread, or reactive power. Heating is assumed gas and electric
+  vehicle charging is small, as in 2013; a heat-pump and EV future would raise
+  demand and change the voltage profile.
+* The loss numbers count only solar energy curtailed. They ignore network
+  losses, inverter wear, lost feed-in revenue, and the cost of refusing a
+  connection. Lowering the busbar to 235 V keeps the minimum winter voltage at
+  216.95 V (lowest of the 20 streets, median 223.41 V), just above the 216.2 V
+  floor, but the margin is thin and would shrink under higher evening demand.
+
+## 21. Year exercises with answers
+
+**Exercise 5.** Use the weather values of the worked half hour in Section 15
+and recompute the plane-of-array irradiance and AC power for a 45 degree tilt
+with the same direct, diffuse, and ground terms. Which term grows?
+
+Answer: the cosine of the incidence angle falls from 0.99126 at 35 degrees
+tilt to 0.95513 at 45 degrees, so the direct term drops; the diffuse factor
+`(1 + cos beta) / 2` falls from 0.9096 to 0.8536, and the ground factor
+`(1 - cos beta) / 2` rises from 0.0904 to 0.1464. With the same
+`G_DNI = 68.4`, `G_DHI = 293`, and `G_GHI = 353` W/m2, the total is
+325.8 W/m2 and the AC power 1.104 kW, lower than the 35 degree roof.
+
+**Exercise 6.** In the two-home example of Section 17, find the equal-cut
+share and compare total lost power with local trimming.
+
+Answer: under a common share `s`, `V_1 = 240 + 0.4 s` and
+`V_2 = 240 + 0.6 s`. Home 2 reaches 240.5 V at `s = 5 / 6 = 0.8333`, and home
+1 is then at 240.333 V. Each home trims `400` W, total lost power `800` W,
+against `600` W for local trimming. The equal cut loses 33 % more in that
+half hour, because home 1 had 0.15 V of unused room.

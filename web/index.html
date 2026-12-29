@@ -19,12 +19,22 @@
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="js/app.mjs"></script>
 </head>
-<body>
+<body class="view-limit">
 <main>
   <header>
     <h1>How many solar roofs can one street take?</h1>
-    <p class="lead">Tap a house to add solar panels. Keep every home at or below 253 volts.</p>
+    <p class="lead" id="lead">Tap a house to add solar panels. Keep every home at or below 253 volts.</p>
   </header>
+
+  <div class="view-switch" role="group" aria-label="Choose view">
+    <button id="view-limit" type="button" class="view-button" aria-pressed="true">Find the limit</button>
+    <button id="view-day" type="button" class="view-button" aria-pressed="false">Run a whole day</button>
+  </div>
+  <p id="day-load-status" class="day-load-status" role="status" hidden></p>
+  <div id="day-load-error" class="error day-load-error" role="alert" hidden>
+    <span id="day-load-error-text">Could not load the day data. Check the connection and try again.</span>
+    <button id="day-retry" type="button">Try again</button>
+  </div>
 
   <p id="load-error" class="error" role="alert" hidden></p>
 
@@ -48,6 +58,33 @@
     </div>
   </section>
 
+  <section id="day-controls" class="day-controls panel" aria-labelledby="day-question" hidden>
+    <p id="day-question" class="challenge">All 55 homes have solar panels. What happens when the voltage reaches 253 V?</p>
+    <div class="control-row">
+      <span class="control-label" id="rule-label">Inverter rule</span>
+      <div class="buttons" role="group" aria-labelledby="rule-label">
+        <button type="button" class="rule-btn" data-rule="none" aria-pressed="false">No trimming</button>
+        <button type="button" class="rule-btn" data-rule="local" aria-pressed="true">Each inverter trims itself</button>
+        <button type="button" class="rule-btn" data-rule="equal" aria-pressed="false">Equal cut for all</button>
+      </div>
+    </div>
+    <div class="control-row">
+      <span class="control-label" id="day-label">Day</span>
+      <div class="buttons day-buttons" role="group" aria-labelledby="day-label">
+        <button type="button" class="day-btn" data-day="sunniest" aria-pressed="true">Sunniest day</button>
+        <button type="button" class="day-btn" data-day="ordinary" aria-pressed="false">Ordinary summer day</button>
+        <button type="button" class="day-btn" data-day="hardest" aria-pressed="false">Hardest day</button>
+        <button type="button" class="day-btn" data-day="dark" aria-pressed="false">Dark winter day</button>
+      </div>
+      <p id="day-date" class="hint"></p>
+    </div>
+    <div class="control-row">
+      <label for="day-voltage">Voltage at the transformer: <output id="day-voltage-value" for="day-voltage">245.0 V</output></label>
+      <input type="range" id="day-voltage" min="235" max="250" step="0.5" value="245">
+    </div>
+    <p id="day-calc-status" class="hint" role="status"></p>
+  </section>
+
   <section class="map-section" aria-labelledby="map-title">
     <div class="map-bar">
       <h2 id="map-title" class="sr-only">Street map</h2>
@@ -57,6 +94,7 @@
         <span><i class="legend-house phase-c">C</i> Phase C</span>
         <span><i class="legend-solar"></i> Solar roof</span>
         <span><i class="legend-ring"></i> Over 253 V</span>
+        <span class="day-only"><i class="legend-trim">↓</i> Trimmed now</span>
       </div>
       <button id="zoom-toggle" type="button" class="small" aria-label="Zoom in on the street">Zoom in</button>
     </div>
@@ -66,7 +104,52 @@
     <p id="house-info" class="house-info" aria-live="polite">Tap a house to see its details.</p>
   </section>
 
-  <section class="play" aria-labelledby="challenge-title">
+  <section id="day-results" class="day-results" aria-label="Whole day results" hidden>
+    <div class="panel day-time-panel">
+    <div class="control-row">
+      <label for="day-time">Time: <output id="day-time-value" for="day-time">13:00</output></label>
+      <div class="time-row">
+        <input type="range" id="day-time" min="0" max="47" step="1" value="26" aria-label="Time of day">
+        <button id="day-play" type="button" aria-pressed="false">Play</button>
+      </div>
+    </div>
+    </div>
+    <section class="panel day-chart-panel" aria-labelledby="day-chart-heading">
+      <h2 id="day-chart-heading">Highest home voltage through the day</h2>
+      <div class="day-chart-wrap">
+        <svg id="day-chart" role="img" aria-labelledby="day-chart-title day-chart-desc">
+          <title id="day-chart-title">Highest home voltage through the day</title>
+          <desc id="day-chart-desc">Highest home voltage per half hour with the 253 volt limit, the no trimming comparison, and the current time cursor.</desc>
+        </svg>
+      </div>
+    </section>
+
+    <section class="panel day-bars-panel" aria-labelledby="day-bars-heading">
+      <h2 id="day-bars-heading">Energy each home lost today</h2>
+      <p class="hint">Nearest home to the transformer on the left, farthest on the right. The letter is the phase.</p>
+      <div id="day-bars-scroll" class="day-bars-scroll" tabindex="0" aria-label="Energy lost per home today, scrolls sideways on a narrow screen">
+        <div id="day-bars" class="day-bars"></div>
+      </div>
+      <p id="day-bars-caption" class="hint"></p>
+    </section>
+
+    <section class="day-numbers" aria-label="Today's numbers">
+      <div class="stats">
+        <div class="stat"><span class="stat-label">Solar energy lost today</span><strong><span id="day-lost">0.00</span> <small>%</small></strong></div>
+        <div class="stat"><span class="stat-label">Worst home today</span><strong id="day-worst">None · 0.00 %</strong></div>
+        <div class="stat"><span class="stat-label" id="day-trim-label">Half hours with trimming</span><strong><span id="day-trim-hours">0</span> <small>of 48</small></strong></div>
+        <div class="stat"><span class="stat-label">Lowest voltage today</span><strong><span id="day-lowest">–</span> <small>V</small></strong></div>
+      </div>
+    </section>
+
+    <p id="day-year-line" class="day-year-line"></p>
+
+    <section class="why day-why" aria-label="Why this happens">
+      <p>Far homes on a loaded phase see the highest voltage first, so they are trimmed first. An equal cut shares the loss, but wastes sun at homes that had room.</p>
+    </section>
+  </section>
+
+  <section id="challenge-section" class="play limit-only" aria-labelledby="challenge-title">
     <h2 id="challenge-title" class="sr-only">Challenge and controls</h2>
     <p id="challenge-line" class="challenge">Fit as many roofs as you can. The best possible is 51.</p>
     <p id="best-count" class="best-count">Your own best: 0. Only streets you build from empty count.</p>
@@ -83,7 +166,7 @@
     <p id="random-result" class="result" role="status"></p>
   </section>
 
-  <section class="panel what-if" aria-labelledby="what-if-title">
+  <section id="what-if-panel" class="panel what-if limit-only" aria-labelledby="what-if-title">
     <h2 id="what-if-title">What if</h2>
     <div class="control-row">
       <label for="busbar">Starting voltage at the transformer: <output id="busbar-value" for="busbar">240.2 V</output></label>
@@ -113,14 +196,17 @@
     </div>
   </section>
 
-  <section class="why" aria-labelledby="why-title">
+  <section id="limit-why" class="why limit-only" aria-labelledby="why-title">
     <h2 id="why-title">Why does this happen?</h2>
     <p>Power pushed into a cable raises the voltage at the end of it. Each house hangs on one of three phases. Too many roofs on one phase add their rises together. Roofs on the other phases pull the voltage down a little through the shared neutral. That is why 7 roofs on phase B are worse than 51 spread out across the street. Three-phase inverters spread each roof's power over all three phases by themselves.</p>
   </section>
 </main>
 
 <footer>
-  <p>A teaching model of one published test street, one sunny moment, fixed voltage at the transformer; cable heating is not checked. Not a connection assessment.</p>
+  <p>A teaching model of one published test street, one sunny moment or a whole day, fixed voltage at the transformer; cable heating is not checked. Not a connection assessment.</p>
+  <p>Homes: Low Carbon London smart meter data, UK Power Networks, refactored by S. Tindemans, CC BY 4.0, <a href="https://doi.org/10.4121/fbbe775b-48d8-469f-a39b-b64488bfd6fd">doi:10.4121/fbbe775b-48d8-469f-a39b-b64488bfd6fd</a>.</p>
+  <p>Weather: Open-Meteo, ERA5, CC BY 4.0, contains modified Copernicus Climate Change Service information.</p>
+  <p>Homes from London, street from a test feeder: not measured together.</p>
   <p>Data: IEEE PES European Low Voltage Test Feeder via pandapower, BSD-3-Clause.</p>
   <p class="links">
     <a href="https://github.com/Kursat6155/street-solar-limit">Source code and Python model</a>

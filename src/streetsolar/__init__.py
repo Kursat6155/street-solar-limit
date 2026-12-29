@@ -36,8 +36,17 @@ from .limits import (
     safe_anywhere,
     violation_probability,
 )
+from .year import (
+    clear_sky_power,
+    load_weather,
+    solar_power,
+    street_loads,
+    trim_equal,
+    trim_local,
+    year_summary,
+)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AdoptionResult",
@@ -53,6 +62,7 @@ __all__ = [
     "SafeResult",
     "best_choice",
     "build_network",
+    "clear_sky_power",
     "default_network",
     "enumerate_choices",
     "exact_max_voltage",
@@ -63,6 +73,7 @@ __all__ = [
     "line_phase_matrix",
     "linear_model",
     "load_feeder",
+    "load_weather",
     "phase_units",
     "predicted_max_voltages",
     "prove_maximum",
@@ -71,5 +82,10 @@ __all__ = [
     "safe_anywhere",
     "solve_fixed_point",
     "solve_fixed_point_batch",
+    "solar_power",
+    "street_loads",
+    "trim_equal",
+    "trim_local",
     "violation_probability",
+    "year_summary",
 ]

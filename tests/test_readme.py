@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_readme_length_and_figures_exist():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert len(readme.splitlines()) <= 130
-    for name in ("hero.png", "probability.png", "measures.png"):
-        path = ROOT / "docs" / "img" / name
+    assert len(readme.splitlines()) <= 170
+    for stem in ("hero", "probability", "measures", "year_loss", "year_fairness"):
+        path = ROOT / "docs" / "img" / f"{stem}.png"
         assert path.is_file()
         assert path.stat().st_size > 10_000
     assert "Try it in the browser: https://kursat6155.github.io/street-solar-limit/" in readme

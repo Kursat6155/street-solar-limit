@@ -227,6 +227,43 @@ function solveFlow(size, matrixRe, matrixIm, sourceRe, sourceIm, injection) {
 }
 
 /**
+ * Solve the exact single-phase flow for arbitrary real net injections.
+ *
+ * `injection` is an array of length `network.n` in W, positive for export.
+ * Returns the voltage magnitude at every home.  This is the shared flow used
+ * by the day view for half-hourly demand and solar profiles.
+ */
+export function solveFlowMagnitudes(
+  network,
+  injection,
+  { busbarVoltage = DEFAULT_BUSBAR_VOLTAGE } = {},
+) {
+  const count = network.n;
+  if (!injection || injection.length !== count) {
+    throw new Error(`injection must have length ${count}`);
+  }
+  const sourceRe = new Float64Array(count);
+  const sourceIm = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    sourceRe[i] = busbarVoltage * network.singleUnitRe[i];
+    sourceIm[i] = busbarVoltage * network.singleUnitIm[i];
+  }
+  const voltage = solveFlow(
+    count,
+    network.singleRe,
+    network.singleIm,
+    sourceRe,
+    sourceIm,
+    injection,
+  );
+  const result = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    result[i] = Math.hypot(voltage.re[i], voltage.im[i]);
+  }
+  return result;
+}
+
+/**
  * Solve the exact fixed-point flow for all homes.
  *
  * `roofs` is a 0/1 mask of length 55 or an iterable of 1-based home numbers.
