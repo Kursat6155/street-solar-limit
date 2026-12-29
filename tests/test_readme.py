@@ -14,7 +14,10 @@ def test_readme_length_and_figures_exist():
         path = ROOT / "docs" / "img" / f"{stem}.png"
         assert path.is_file()
         assert path.stat().st_size > 10_000
-    assert "Try it in the browser: https://kursat6155.github.io/street-solar-limit/" in readme
+    assert (
+        "**[▶ Run the live simulation]"
+        "(https://kursat6155.github.io/street-solar-limit/)**" in readme
+    )
     assert "Seven can be too many. Fifty-one can be fine." in readme
 
 

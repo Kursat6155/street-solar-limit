@@ -8,7 +8,7 @@ A small Python model of one low-voltage street that computes voltage rise from r
 
 How many rooftop solar systems can one low-voltage street take, and which homes should get them? **Answer:** Seven can be too many. Fifty-one can be fine. It depends on which phase each house is connected to.
 
-**Try it in the browser: https://kursat6155.github.io/street-solar-limit/** Tap houses to add roofs and look for one of the 358 ways to fit 51. Or choose *Run a whole day* to watch the voltage in every home and see who loses energy.
+**[▶ Run the live simulation](https://kursat6155.github.io/street-solar-limit/)** Tap houses to add roofs and look for one of the 358 ways to fit 51. Or choose *Run a whole day* to watch the voltage in every home and see who loses energy.
 
 ![Two maps of one street: seven roofs reach 253.9 V and exceed the limit, while 51 balanced roofs reach 252.9 V and stay within it.](docs/img/hero.png)
 
